@@ -23,4 +23,17 @@ namespace Drench::Actors
 		ActorMode mode;
 	};
 	std::vector<Entry> All();
+
+	// Per-character choice of skin wet maps (section [Skins] of the same file): "" = auto, kSharedSkin = shared maps
+	// only, otherwise a skin folder key under Drench\skins (core ChosenSkinWetTexture).
+	std::string SkinChoice(RE::Actor* a_actor);
+	bool        SetSkinChoice(RE::Actor* a_actor, std::string a_choice);  // "" removes the entry
+	bool        SetSkinChoice(const ActorKey& a_key, std::string a_choice);
+
+	struct SkinEntry
+	{
+		ActorKey    key;
+		std::string choice;
+	};
+	std::vector<SkinEntry> AllSkins();
 }

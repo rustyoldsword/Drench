@@ -9,7 +9,9 @@
 #include "Settings.h"
 #include "Status.h"
 #include "Strings.h"
+#include "Towels.h"
 #include "Visuals.h"
+#include "drip/Drips.h"
 
 #pragma warning(push)
 #pragma warning(disable : 4099 5054)
@@ -138,6 +140,24 @@ namespace Drench::Menu
 			Slider("Force wetness", s.fWetnessForce, -1.0f, 30.0f, "%.1f", "-1 releases the forced value.");
 			Slider("Late sweat ratio", s.fLateSweat, 0.0f, 1.0f, "%.2f");
 
+			Heading("Drying");
+			Slider("Drying speed", s.fDryingMult, 0.1f, 10.0f, "x%.2f", "How fast a wet actor dries off: weather and fires. 2 dries twice as fast. Sweating is not affected.");
+			if (Button("Dry the player off now")) {
+				if (auto* player = RE::PlayerCharacter::GetSingleton()) {
+					Manager::Get().SetWetness(player, 0.0f);
+				}
+			}
+			Help("Like a towel after a bath. The console command \"drench dry\" does the same for the actor under the crosshair.");
+
+			Heading("Towels");
+			Toggle("A worn towel dries the skin", s.bTowelDrying, "Any towel of the Towels mod (Nexus 145113): body, waist, shoulder or head. Works for the player and every managed NPC.");
+			Slider("Towel drying per hour", s.fTowelDrying, 10.0f, 1000.0f, "%.0f", "Game hours. 180 dries a soaked actor in about 10 seconds at the default timescale.");
+			if (Towels::Count() > 0) {
+				ImGuiMCP::Text("%s: %zu", T("Towels found"), Towels::Count());
+			} else {
+				Wrapped("Towels mod: not detected");
+			}
+
 			Heading("Water");
 			Slider("Wet from this depth", s.fWaterMinDepth, 0.05f, 1.0f, "%.2f", "Share of the actor's height under water. Below it, wading leaves the actor dry.");
 			Slider("Soaked through from this depth", s.fWaterFullDepth, 0.05f, 1.0f, "%.2f", "From this share of the height under water, and while swimming, the actor is as wet as can be.");
@@ -185,6 +205,20 @@ namespace Drench::Menu
 				Wrapped("SunHelm: not detected, fires are recognised by model name");
 			}
 
+			Heading("Cold");
+			Toggle("Cold holds sweat back", s.bColdEnabled, "In cold air the body sweats less from exertion and arousal. Rain and snow never count as sweat either way.");
+			Slider("Sweat in full cold", s.fColdSweatMult, 0.0f, 1.0f, "x%.2f", "How much of the usual sweat is left in the coldest air. 1 = cold changes nothing.");
+			Toggle("Use Survival Mode Improved temperature", s.bColdSurvival, "While Survival Mode is on, its ambient temperature (region, weather, night) sets how cold it is. Without it, falling snow counts as cold.");
+			Slider("Ambient temperature where cold starts", s.fColdAmbientMild, 0.0f, 1000.0f, "%.0f", "Survival Mode Improved scale: warm regions about 35, cool 125, freezing 250; rain adds 50, snow 200, a blizzard 450, night 25-100.");
+			Slider("Ambient temperature of full cold", s.fColdAmbientFreezing, 0.0f, 1000.0f, "%.0f");
+			if (Heat::SurvivalAmbient() >= 0.0f) {
+				ImGuiMCP::Text("%s: %.0f", T("Survival Mode Improved ambient temperature now"), Heat::SurvivalAmbient());
+			} else if (Heat::SurvivalModeImprovedFound()) {
+				Wrapped("Survival Mode Improved: installed, but Survival Mode or its cold is off; falling snow counts as cold");
+			} else {
+				Wrapped("Survival Mode Improved: not detected, falling snow counts as cold");
+			}
+
 			Heading("Arousal");
 			Slider("Arousal generation", s.fGenerateArousal, -10.0f, 10.0f, "%.2f");
 			Toggle("Use arousal threshold for pussy texture", s.bUseArousalThreshold);
@@ -229,6 +263,17 @@ namespace Drench::Menu
 			Toggle("Wet after washing", s.bBathingSoak, "Washing with Bathing in Skyrim leaves the actor wet, also from a tub or with soap away from water.");
 			Slider("Wetness after washing", s.fBathingWetness, 0.0f, 30.0f, "%.1f", "Raised to this value, never lowered. Capped by the maximum wetness.");
 			Slider("NPC drying window", s.fBathingDuration, 0.0f, 24.0f, "%.1f h", "How long a washed NPC stays managed so you can watch them dry.");
+
+#ifndef DRENCH_NO_DRIPS  // the plain edition has no running drops: no section for them
+			Heading("Running drops (DripSim)");
+			Wrapped("Player only. Water and sweat drops run down the skin along the live pose. Needs RaceMenu and a free body overlay slot. Fine tuning: SKSE\\Plugins\\Drench\\Drips*.ini.");
+			if (const char* off = Drips::Status(); *off) {
+				Wrapped(off);
+			}
+			Toggle("Running drops", s.bDrips);
+			Toggle("Sweat drops", s.bDripsSweat, "Follow Drench's sweat: they start with the sweat phase and grow until soaked.");
+			Toggle("Water drops", s.bDripsWater, "Rain under open sky, leaving deep water, washing, and scripts that soak the player.");
+#endif
 		}
 
 		void __stdcall Automatic()
@@ -252,6 +297,65 @@ namespace Drench::Menu
 			Slider("Automatic duration", s.fAutoDuration, 0.1f, 24.0f, "%.1f h");
 		}
 
+		// Skin folders that ship wet maps under textures\actors\character\Drench\skins (keys as core SkinKey makes them).
+		// Read once; "Rescan skins" reads again after a skin patch is installed.
+		std::vector<std::string>& SkinFolders(bool a_rescan = false)
+		{
+			static std::vector<std::string> folders;
+			static bool                     scanned = false;
+			if (scanned && !a_rescan) {
+				return folders;
+			}
+			scanned = true;
+			folders.clear();
+			const std::filesystem::path root("Data/textures/actors/character/Drench/skins");
+			std::error_code             ec;
+			for (std::filesystem::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+				if (!it->is_regular_file(ec) || it->path().extension() != ".dds") {
+					continue;
+				}
+				auto key = std::filesystem::relative(it->path().parent_path(), root, ec).string();
+				std::ranges::transform(key, key.begin(), [](char a_char) {
+					return a_char == '/' ? '\\' : static_cast<char>(std::tolower(static_cast<unsigned char>(a_char)));
+				});
+				if (!key.empty() && std::ranges::find(folders, key) == folders.end()) {
+					folders.push_back(std::move(key));
+				}
+			}
+			std::ranges::sort(folders);
+			return folders;
+		}
+
+		// A combo for one character's skin wet maps: Auto, Shared, then every skin folder. Returns the new choice
+		// when it changed.
+		std::optional<std::string> SkinCombo(const char* a_label, const std::string& a_choice)
+		{
+			const auto&              folders = SkinFolders();
+			std::vector<std::string> values{ "", std::string(kSharedSkin) };
+			values.insert(values.end(), folders.begin(), folders.end());
+			std::string lower(a_choice);
+			std::ranges::transform(lower, lower.begin(), [](char a_char) {
+				return a_char == '/' ? '\\' : static_cast<char>(std::tolower(static_cast<unsigned char>(a_char)));
+			});
+			int current = 0;
+			if (const auto it = std::ranges::find(values, lower); it != values.end()) {
+				current = static_cast<int>(it - values.begin());
+			} else {
+				values.push_back(lower);  // a folder that is not installed now: still shown, so it can be changed
+				current = static_cast<int>(values.size() - 1);
+			}
+			std::vector<std::string> labels{ T("Auto (by own skin)"), T("Shared maps only") };
+			labels.insert(labels.end(), values.begin() + 2, values.end());
+			std::vector<const char*> items;
+			for (const auto& label : labels) {
+				items.push_back(label.c_str());
+			}
+			if (ImGuiMCP::Combo(a_label, std::addressof(current), items.data(), static_cast<int>(items.size()))) {
+				return values[static_cast<std::size_t>(current)];
+			}
+			return std::nullopt;
+		}
+
 		void __stdcall Characters()
 		{
 			Wrapped("Characters that are wetted differently, in every save and new game. Shine only: the skin keeps its own maps and only shines when wet. Excluded: never wet, never touched. Every copy of a character shares the choice.");
@@ -271,6 +375,13 @@ namespace Drench::Menu
 				ImGuiMCP::SameLine();
 				if (ImGuiMCP::Combo("##mode", std::addressof(current), names, 3)) {
 					if (!Actors::SetMode(a_actor, static_cast<ActorMode>(current))) {
+						Visuals::Out(std::format("[Drench] {}: no lasting record to remember", a_actor->GetName()));
+					}
+				}
+				ImGuiMCP::Text("  %s", T("Skin wet maps"));
+				ImGuiMCP::SameLine();
+				if (const auto choice = SkinCombo("##skin", Actors::SkinChoice(a_actor))) {
+					if (!Actors::SetSkinChoice(a_actor, *choice)) {
 						Visuals::Out(std::format("[Drench] {}: no lasting record to remember", a_actor->GetName()));
 					}
 				}
@@ -296,6 +407,29 @@ namespace Drench::Menu
 					Actors::SetMode(entry.key, static_cast<ActorMode>(current));
 				}
 				ImGuiMCP::PopID();
+			}
+
+			Heading("Skin wet maps");
+			Wrapped("A skin patch can ship wet maps made for its own normal map (for example a cellulite skin). Auto: a character gets them only when wearing that skin. Pick a skin to force its maps on a character with a custom skin, or Shared maps only to keep Drench's own maps.");
+			const auto skins = Actors::AllSkins();
+			if (skins.empty()) {
+				Wrapped("None: every character is on Auto.");
+			}
+			for (std::size_t i = 0; i < skins.size(); ++i) {
+				const auto& entry = skins[i];
+				ImGuiMCP::PushID(static_cast<int>(1000 + i));
+				if (const auto choice = SkinCombo(Actors::Describe(entry.key).c_str(), entry.choice)) {
+					Actors::SetSkinChoice(entry.key, *choice);
+				}
+				ImGuiMCP::PopID();
+			}
+			const auto& folders = SkinFolders();
+			ImGuiMCP::Text("%s: %zu", T("Skins with wet maps installed"), folders.size());
+			for (const auto& folder : folders) {
+				ImGuiMCP::BulletText("%s", folder.c_str());
+			}
+			if (Button("Rescan skins")) {
+				SkinFolders(true);
 			}
 			Wrapped("Stored in Data\\SKSE\\Plugins\\Drench_Actors.ini");
 		}

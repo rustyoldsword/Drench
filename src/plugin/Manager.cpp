@@ -3,8 +3,10 @@
 #include "Actors.h"
 #include "Devious.h"
 #include "Heat.h"
+#include "Towels.h"
 #include "Settings.h"
 #include "Visuals.h"
+#include "drip/Drips.h"
 
 namespace Drench
 {
@@ -72,6 +74,13 @@ namespace Drench
 				if (a_event && a_event->actor) {
 					const auto id = a_event->actor->GetFormID();
 					SKSE::GetTaskInterface()->AddTask([id]() { Manager::Get().Invalidate(id, 300ms); });
+					if (a_event->equipped && Settings::Get().bTowelDrying && Towels::IsTowel(RE::TESForm::LookupByID(a_event->baseObject))) {
+						const bool player = a_event->actor->IsPlayerRef();
+						logger::info("Towels: {} put on a towel, drying at {:.0f} per hour", a_event->actor->GetName(), Settings::Get().fTowelDrying);
+						if (player) {
+							Drips::Towel(true);  // at once: DripSim's own rain restarts within a frame otherwise; clears what runs
+						}
+					}
 				}
 				return RE::BSEventNotifyControl::kContinue;
 			}
@@ -260,6 +269,9 @@ namespace Drench
 		_gaugeWetness = tracked ? playerRecord->second.wetness : 0.0f;
 		_gaugeRate = tracked ? playerRecord->second.rate : 0.0f;
 		_gaugeActive = tracked;
+		if (tracked) {
+			Drips::Sweat(DripHeat(playerRecord->second, settings));  // the running sweat drops follow Drench's sweat
+		}
 
 		std::erase_if(_records, [](const auto& a_entry) {
 			const auto& record = a_entry.second;
@@ -413,6 +425,9 @@ namespace Drench
 		}
 		std::scoped_lock lock(_lock);
 		Stop(a_actor->GetFormID(), false);
+		if (a_actor->IsPlayerRef()) {
+			Drips::Clear();  // "drench stop" / StopEffect: the running drops go with the effect
+		}
 	}
 
 	bool Manager::AutoApply(RE::Actor* a_actor, float a_hours, bool a_extend, bool a_ignoreFilter)
@@ -450,7 +465,11 @@ namespace Drench
 		std::scoped_lock lock(_lock);
 		const auto&      settings = Settings::Get();
 		auto&            record = Record(a_actor->GetFormID());
+		const float      before = record.wetness;
 		record.wetness = std::clamp(a_wetness, 0.0f, settings.fWetnessCap);
+		if (a_actor->IsPlayerRef()) {
+			Drips::Soak(DripSoak(before, record.wetness, settings));  // a script poured water over the player
+		}
 		if (record.wetness <= settings.fWetnessDry) {
 			// "dry" takes effect now, not after the dynamic drying limit is reached on a later update
 			record.phase = Phase::Dry;
@@ -458,6 +477,9 @@ namespace Drench
 			record.hasSweat = false;
 			record.hasPussy = false;
 			record.hasSchlong = false;
+			if (a_actor->IsPlayerRef()) {
+				Drips::Clear();  // dried by a script or "drench dry": the running drops go too
+			}
 		}
 		record.nextUpdate = {};
 	}
@@ -499,7 +521,8 @@ namespace Drench
 	{
 		std::scoped_lock lock(_lock);
 		const auto&      settings = Settings::Get();
-		const auto clearScenes = [this](const auto& a_scenes, bool a_ostim) {
+		Drips::Apply(settings.bDrips, settings.bDripsSweat, settings.bDripsWater);
+		const auto clearScenes =[this](const auto& a_scenes, bool a_ostim) {
 			for (const auto& [thread, scene] : a_scenes) {
 				for (const auto id : scene.actors) {
 					if (const auto record = _records.find(id); record != _records.end()) {
@@ -552,7 +575,11 @@ namespace Drench
 			return;  // the player's record is started by the next tick
 		}
 		const float wetness = std::clamp(settings.fBathingWetness, 0.0f, settings.fWetnessCap);
+		const float before = record.wetness;
 		record.wetness = std::max(record.wetness, wetness);
+		if (a_actor->IsPlayerRef()) {
+			Drips::Soak(DripSoak(before, record.wetness, settings));
+		}
 		record.recentStrength = 1.0f;  // water, not sweat
 		// BiS repaints its dirt overlays right after the wash and may rebuild the 3D, so push the wet look after it
 		record.nextUpdate = Clock::now() + 1500ms;
@@ -771,9 +798,9 @@ namespace Drench
 		const auto& settings = Settings::Get();
 		std::string stop = record.manual ? "manual"s : std::format("auto, {:.1f} h left", std::max(0.0, (record.autoStop - Wetness::GameDays()) * 24.0));
 		return std::format(
-			"[Drench] {}: {} ({}) wetness {:.2f}/{:.0f} {} rate {:+.2f}/h = weather {:+.2f} ({}) heat {:+.2f} activity {:+.2f} arousal {:+.2f} (arousal {}) sex {:+.2f} water floor {:.1f} | drops {} sweat {} pussy {} schlong {} strength {:.2f} devices {:#06x}{}",
+			"[Drench] {}: {} ({}) wetness {:.2f}/{:.0f} {} rate {:+.2f}/h = weather {:+.2f} ({}{}) heat {:+.2f} towel {:+.2f} cold {:.2f} activity {:+.2f} arousal {:+.2f} (arousal {}) sex {:+.2f} water floor {:.1f} | drops {} sweat {} pussy {} schlong {} strength {:.2f} devices {:#06x}{}",
 			name, record.active ? "active" : "inactive", stop, record.wetness, settings.fWetnessCap, PhaseName(record.phase), record.rate, record.rateWeather, WeatherName(record.weather),
-			record.rateHeat, record.rateActivity, record.rateArousal, record.arousal, record.sexRate, record.waterFloor, record.hasDrops, record.hasSweat, record.hasPussy, record.hasSchlong,
+			record.wetByWeather ? ", wets" : "", record.rateHeat, record.rateTowel, record.cold, record.rateActivity, record.rateArousal, record.arousal, record.sexRate, record.waterFloor, record.hasDrops, record.hasSweat, record.hasPussy, record.hasSchlong,
 			Strength(record, settings), static_cast<unsigned>(Devious::Get(a_actor)), record.forceWetness >= 0.0f ? std::format(" forced {:.1f}", record.forceWetness) : ""s);
 	}
 

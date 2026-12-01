@@ -28,13 +28,16 @@ not have), and [SKSE-Menu-Framework-3-API](https://github.com/QTR-Modding/SKSE-M
 `lib/SKSE-Menu-Framework-3-API`.
 
 ```
-xmake f -m releasedbg --skyrim_vr=n
+xmake f -m releasedbg --skyrim_vr=n --drips=n
 xmake build Drench
 xmake build tests && xmake run tests
 ```
 
 `stage.ps1` and `package.py` expect the wet textures under `assets/textures/actors/character/Drench/` (take them
 from the mod archive) and an optional `tools/leak_patterns.txt` with strings that must never ship.
+
+The running drops (DripSim, GPL-3.0) are only in the Running Drops edition:
+https://github.com/rustyoldsword/Drench-RunningDrops. Here `--drips=n` builds without them.
 
 ## License
 

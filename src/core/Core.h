@@ -71,8 +71,11 @@ namespace Drench
 		float        rateActivity{ 0.0f };  // stamina, magicka, movement, work
 		float        rateWeather{ 0.0f };
 		float        rateHeat{ 0.0f };  // drying next to a fire
+		float        rateTowel{ 0.0f };  // drying in a towel
 		float        rateArousal{ 0.0f };
 		float        waterFloor{ 0.0f };  // wetness the water the actor stands in keeps up
+		float        cold{ 0.0f };        // 0..1 how cold the air is (Inputs::cold)
+		bool         wetByWeather{ false };  // this update the falling rain or snow wets more than the body sweats
 		std::int32_t arousal{ -1 };
 		Weather      weather{ Weather::None };
 		float        sexRate{ 0.0f };
@@ -96,7 +99,15 @@ namespace Drench
 		bool         nearHeat{ false };
 		std::int32_t arousal{ -1 };  // -1 = no arousal framework
 		bool         genitalsBlocked{ false };  // chastity belt or cage
+		float        cold{ 0.0f };  // 0..1 how cold the air is: ColdFromAmbient / ColdFromWeather; holds the sweat back
+		bool         towel{ false };  // wears a towel (the Towels mod): dries at fTowelDrying more
 	};
+
+	// 0..1 cold from a Survival Mode Improved ambient temperature (SMI_CurrentAmbientTemp, 0 warm .. 1000; region,
+	// weather and night add up): 0 up to fColdAmbientMild, 1 from fColdAmbientFreezing.
+	float ColdFromAmbient(float a_ambient, const Config& a_config);
+	// 0..1 cold without a survival mod: falling snow, blended while one weather fades into another.
+	float ColdFromWeather(Weather a_weather, Weather a_outgoing, float a_weatherPct);
 
 	// Starts (or restarts) tracking. a_random is 0..1 and only used for the first-start bonus.
 	// Returns the game hours the caller adds to the first update (the first-start head start, else 0).
@@ -107,6 +118,14 @@ namespace Drench
 	float Strength(const State& a_state, const Config& a_config);
 	// Wetness that standing this deep in water keeps up: 0 below fWaterMinDepth, the cap from fWaterFullDepth.
 	float WaterFloor(float a_submersion, const Config& a_config);
+
+	// ------------------------------------------------------------------ drips (the embedded DripSim, player only)
+	// How hot the running sweat drops are for this state: 0 = none (not sweating, water on the skin, switched off),
+	// else 0.3 at the sweat start up to 1 once soaked with sweat.
+	float DripHeat(const State& a_state, const Config& a_config);
+	// Water poured over the skin when something sets the wetness from a_before to a_after (a bath, a script):
+	// 0 = none (not soaked, not wetter by at least 1, switched off), else 0.4 just soaked up to 1 at the cap.
+	float DripSoak(float a_before, float a_after, const Config& a_config);
 
 	// ------------------------------------------------------------------ look
 	// What an actor should look like. Floats <= 0 mean "leave the actor's own value".
@@ -234,6 +253,22 @@ namespace Drench
 	std::string DetailTexture(std::string_view a_bodyTexture);
 	// What a dried actor's detail map goes back to when its skin has none of its own: flat, no effect.
 	std::string FlatDetailTexture();
+
+	// A wet map made for one particular skin: the same file name under "...\Drench\skins\<that skin's own normal map
+	// path, lower case, without 'textures\' and '.dds'>\". A skin patch (e.g. a cellulite normal) ships its maps there,
+	// so only the characters wearing that skin get them; everyone else keeps the shared map. Empty when either path is
+	// empty, the wet map is not ours, or the skin path is itself one of our maps.
+	std::string SkinWetTexture(std::string_view a_wet, std::string_view a_skinNormal);
+	// The folder key of a skin: its normal map path, lower case, back slashes, without 'data\', 'textures\' and '.dds'
+	// ("Textures\!UBE\Body\femalebody_1_n.dds" -> "!ube\body\femalebody_1_n"). Empty for an empty path or one of our maps.
+	std::string SkinKey(std::string_view a_skinNormal);
+	// The wet map of a skin folder key: "...\Drench\skins\<key>\<file name of a_wet>". Empty when either is empty or
+	// a_wet is not ours.
+	std::string SkinWetTextureForKey(std::string_view a_wet, std::string_view a_key);
+	// A character's choice of skin wet maps (Drench_Actors.ini [Skins]): "" = auto (by its own skin), "shared" = only
+	// the shared maps, anything else = the maps of that skin folder key, whatever skin the character wears.
+	inline constexpr std::string_view kSharedSkin = "shared";
+	std::string ChosenSkinWetTexture(std::string_view a_wet, std::string_view a_skinNormal, std::string_view a_choice);
 
 	bool IsOurTexture(std::string_view a_path);     // a Drench wet map
 	bool IsLegacyTexture(std::string_view a_path);  // a WetFunction (Redux/NG, Dewpoint) wet map

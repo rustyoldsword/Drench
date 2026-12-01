@@ -44,6 +44,21 @@ namespace Drench
 			}
 		}
 
+		// late sweat: wet with water, not sweating, then the wetness climbs again by the given ratio. Rises that the
+		// water or the weather make are kept out by the caller (recentStrength = 1 for that update).
+		void LateSweat(State& a_state, const Config& a_config)
+		{
+			if (a_state.hasSweat) {
+				return;
+			}
+			const float strength = Strength(a_state, a_config);
+			if (strength < a_state.recentStrength) {
+				a_state.recentStrength = strength;
+			} else if (strength > a_state.recentStrength + a_config.fLateSweat) {
+				a_state.hasSweat = true;
+			}
+		}
+
 		void UpdatePhase(State& a_state, const Config& a_config)
 		{
 			const float wetness = a_state.wetness;
@@ -53,6 +68,12 @@ namespace Drench
 					Enter(a_state, Phase::Soaked, a_config);
 				} else if (wetness > a_config.fWetnessStart) {
 					Enter(a_state, Phase::Sweat, a_config);
+					if (a_state.wetByWeather) {
+						// rain or snow brought the actor over the start: drops of water, no sweat (6193, Phbd01 12649)
+						a_state.hasSweat = false;
+						a_state.hasDrops = true;
+						a_state.recentStrength = Strength(a_state, a_config);
+					}
 				}
 				break;
 			case Phase::Sweat:
@@ -70,22 +91,16 @@ namespace Drench
 				}
 				if (wetness <= a_state.dryDyn) {
 					Enter(a_state, Phase::Dry, a_config);
+					break;
 				}
+				LateSweat(a_state, a_config);
 				break;
 			case Phase::Soaked:
 				if (wetness <= a_state.dryDyn) {
 					Enter(a_state, Phase::Dry, a_config);
 					break;
 				}
-				if (!a_state.hasSweat) {
-					// late sweat: soaked by water while dry, then wetness climbs again by the given ratio
-					const float strength = Strength(a_state, a_config);
-					if (strength < a_state.recentStrength) {
-						a_state.recentStrength = strength;
-					} else if (strength > a_state.recentStrength + a_config.fLateSweat) {
-						a_state.hasSweat = true;
-					}
-				}
+				LateSweat(a_state, a_config);
 				break;
 			}
 		}
@@ -164,6 +179,21 @@ namespace Drench
 		return span > 0.0f ? std::clamp((a_state.wetness - a_state.dryDyn) / span, 0.0f, 1.0f) : 0.0f;
 	}
 
+	float ColdFromAmbient(float a_ambient, const Config& a_config)
+	{
+		const float span = a_config.fColdAmbientFreezing - a_config.fColdAmbientMild;
+		if (span <= 0.0f) {
+			return a_ambient > a_config.fColdAmbientMild ? 1.0f : 0.0f;
+		}
+		return std::clamp((a_ambient - a_config.fColdAmbientMild) / span, 0.0f, 1.0f);
+	}
+
+	float ColdFromWeather(Weather a_weather, Weather a_outgoing, float a_weatherPct)
+	{
+		const float t = std::clamp(a_weatherPct, 0.0f, 1.0f);
+		return t * (a_weather == Weather::Snow ? 1.0f : 0.0f) + (1.0f - t) * (a_outgoing == Weather::Snow ? 1.0f : 0.0f);
+	}
+
 	float WaterFloor(float a_submersion, const Config& a_config)
 	{
 		if (a_submersion <= 0.0f || a_submersion < a_config.fWaterMinDepth) {
@@ -174,6 +204,26 @@ namespace Drench
 		// water leaves drops, so even the least depth that counts lands just inside the soaked phase;
 		// from the full depth on the actor is soaked through
 		return a_config.fWetnessSoaked + (a_config.fWetnessCap - a_config.fWetnessSoaked) * std::max(depth, 0.05f);
+	}
+
+	float DripHeat(const State& a_state, const Config& a_config)
+	{
+		if (!a_config.bDrips || !a_config.bDripsSweat || !a_state.hasSweat || a_state.wetness <= a_config.fWetnessStart) {
+			return 0.0f;
+		}
+		const float span = a_config.fWetnessSoaked - a_config.fWetnessStart;
+		const float level = span > 0.0f ? std::clamp((a_state.wetness - a_config.fWetnessStart) / span, 0.0f, 1.0f) : 1.0f;
+		return 0.3f + 0.7f * level;
+	}
+
+	float DripSoak(float a_before, float a_after, const Config& a_config)
+	{
+		if (!a_config.bDrips || !a_config.bDripsWater || a_after < a_config.fWetnessSoaked || a_after - a_before < 1.0f) {
+			return 0.0f;
+		}
+		const float span = a_config.fWetnessCap - a_config.fWetnessSoaked;
+		const float level = span > 0.0f ? std::clamp((a_after - a_config.fWetnessSoaked) / span, 0.0f, 1.0f) : 1.0f;
+		return 0.4f + 0.6f * level;
 	}
 
 	float Start(State& a_state, const Inputs& a_inputs, const Config& a_config, float a_random)
@@ -206,6 +256,7 @@ namespace Drench
 
 		if (forced >= 0.0f) {
 			a_state.wetness = std::min(forced, cap);
+			a_state.wetByWeather = false;
 		} else {
 			float used = 0.0f;
 			if (a_inputs.stamina < a_state.lastStamina) {
@@ -224,10 +275,26 @@ namespace Drench
 			const float weather = t * WeatherRate(a_inputs.weather, a_config) + (1.0f - t) * WeatherRate(a_inputs.outgoingWeather, a_config);
 
 			// arousal makes skin sweaty but does not keep an actor soaked
-			const float aroused = a_inputs.arousal >= 0 && a_state.wetness < a_config.fWetnessSoaked ? static_cast<float>(a_inputs.arousal) * a_config.fGenerateArousal * 0.01f : 0.0f;
+			float aroused = a_inputs.arousal >= 0 && a_state.wetness < a_config.fWetnessSoaked ? static_cast<float>(a_inputs.arousal) * a_config.fGenerateArousal * 0.01f : 0.0f;
+
+			// cold air holds the sweat of exertion and arousal back; scenes keep theirs
+			const float cold = std::clamp(a_inputs.cold, 0.0f, 1.0f);
+			const float coldMult = 1.0f - cold * (1.0f - std::clamp(a_config.fColdSweatMult, 0.0f, 1.0f));
+			activity *= coldMult;
+			aroused *= coldMult;
+			a_state.cold = cold;
+
+			// rain or snow wetting faster than the body sweats: what it adds is water, never sweat
+			a_state.wetByWeather = weather > 0.0f && weather >= activity + aroused + std::max(a_state.sexRate, 0.0f);
 			const float heat = a_config.bHeatDrying && a_inputs.nearHeat && a_state.wetness > 0.0f ? -a_config.fHeatDrying : 0.0f;
 
-			float rate = activity + weather + heat + aroused + a_state.sexRate;
+			// a towel worn over wet skin rubs it dry (the Towels mod); nothing to dry, nothing to add
+			const float towel = a_config.bTowelDrying && a_inputs.towel && a_state.wetness > 0.0f ? -std::max(a_config.fTowelDrying, 0.0f) : 0.0f;
+
+			float rate = activity + weather + heat + towel + aroused + a_state.sexRate;
+			if (rate < 0.0f) {
+				rate *= std::max(a_config.fDryingMult, 0.0f);  // drying speed only: sweating keeps its own rates
+			}
 			if (!a_inputs.player) {
 				rate += a_config.fOtherAdd;
 				rate *= a_config.fOtherMult;
@@ -237,6 +304,7 @@ namespace Drench
 			a_state.rateActivity = activity;
 			a_state.rateWeather = weather;
 			a_state.rateHeat = heat;
+			a_state.rateTowel = towel;
 			a_state.rateArousal = aroused;
 			a_state.rate = rate;
 			a_state.wetness = std::clamp(a_state.wetness + rate * hours, 0.0f, cap);
@@ -247,6 +315,9 @@ namespace Drench
 				// through the water lifts the wetness a little above it (that read as sweat in game, 22.11).
 				// The phase update lowers this to the current strength, so sweat starts counting from the shore.
 				a_state.recentStrength = 1.0f;
+			}
+			if (a_state.wetByWeather) {
+				a_state.recentStrength = 1.0f;  // the same for what the sky pours on: water, not sweat
 			}
 		}
 		a_state.lastStamina = a_inputs.stamina;
@@ -434,6 +505,62 @@ namespace Drench
 	std::string FlatDetailTexture() { return std::format("{}wet_flat_detail_n.dds", kWetFolder); }
 
 	bool IsOurTexture(std::string_view a_path) { return IContains(a_path, "\\Drench\\"); }
+
+	namespace
+	{
+		std::string LowerBackslash(std::string_view a_text)
+		{
+			std::string out(a_text);
+			std::ranges::transform(out, out.begin(), [](char a_char) {
+				return a_char == '/' ? '\\' : static_cast<char>(std::tolower(static_cast<unsigned char>(a_char)));
+			});
+			return out;
+		}
+	}
+
+	std::string SkinKey(std::string_view a_skinNormal)
+	{
+		using namespace std::literals;
+		if (a_skinNormal.empty() || IsOurTexture(a_skinNormal)) {
+			return {};
+		}
+		const auto       key = LowerBackslash(a_skinNormal);
+		std::string_view rest(key);
+		for (const auto prefix : { "data\\"sv, "textures\\"sv }) {
+			if (rest.starts_with(prefix)) {
+				rest.remove_prefix(prefix.size());
+			}
+		}
+		if (rest.ends_with(".dds")) {
+			rest.remove_suffix(".dds"sv.size());
+		}
+		return std::string(rest);
+	}
+
+	std::string SkinWetTextureForKey(std::string_view a_wet, std::string_view a_key)
+	{
+		if (a_wet.empty() || a_key.empty() || !IsOurTexture(a_wet)) {
+			return {};
+		}
+		const auto slash = a_wet.find_last_of("\\/");
+		return std::format("{}skins\\{}\\{}", kWetFolder, LowerBackslash(a_key), a_wet.substr(slash + 1));
+	}
+
+	std::string SkinWetTexture(std::string_view a_wet, std::string_view a_skinNormal)
+	{
+		return SkinWetTextureForKey(a_wet, SkinKey(a_skinNormal));
+	}
+
+	std::string ChosenSkinWetTexture(std::string_view a_wet, std::string_view a_skinNormal, std::string_view a_choice)
+	{
+		if (a_choice.empty()) {
+			return SkinWetTexture(a_wet, a_skinNormal);
+		}
+		if (IContains(a_choice, kSharedSkin) && a_choice.size() == kSharedSkin.size()) {
+			return {};
+		}
+		return SkinWetTextureForKey(a_wet, a_choice);
+	}
 	bool IsLegacyTexture(std::string_view a_path) { return IContains(a_path, "\\WetFunction\\"); }
 
 	Plan PlanLook(const Look& a_look, const Skin& a_skin, const Config& a_config)

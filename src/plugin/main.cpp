@@ -1,6 +1,7 @@
 #include "Arousal.h"
 #include "Devious.h"
 #include "Heat.h"
+#include "Towels.h"
 #include "Manager.h"
 #include "Mdnm.h"
 #include "Menu.h"
@@ -13,6 +14,7 @@
 #include "Actors.h"
 #include "Visuals.h"
 #include "Widget.h"
+#include "drip/Drips.h"
 
 namespace
 {
@@ -52,10 +54,13 @@ namespace
 				Skee::ConnectLegacy();
 			}
 			Settings::Load();
+			Drips::OnDataLoaded();
+			Drips::Apply(Settings::Get().bDrips, Settings::Get().bDripsSweat, Settings::Get().bDripsWater);
 			Arousal::Init();
 			OStim::Init();
 			Devious::Init();
 			Heat::Refresh();
+			Towels::Refresh();
 			Manager::Get().Init();
 			if (g_predecessorLoaded) {
 				Status::conflict = "Drench: disable WetFunction NG, both paint the same skin";
@@ -74,9 +79,13 @@ namespace
 		case SKSE::MessagingInterface::kPreLoadGame:
 			Manager::Get().SetReady(false);
 			Visuals::RestoreAll();
+			Drips::OnGameChange();
 			break;
 		case SKSE::MessagingInterface::kPostLoadGame:
 		case SKSE::MessagingInterface::kNewGame:
+			if (a_message->type == SKSE::MessagingInterface::kNewGame) {
+				Drips::OnGameChange();
+			}
 			Manager::Get().OnGameLoaded();
 			Manager::Get().SetReady(true);
 			if (!Status::conflict.empty()) {
@@ -97,6 +106,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	logger::info("{} {} is loading", plugin->GetName(), plugin->GetVersion().string());
 
 	SKSE::Init(a_skse);
+	Drench::Drips::OnLoad();
 
 	if (!SKSE::GetMessagingInterface()->RegisterListener(OnMessage)) {
 		SKSE::stl::report_and_fail("Unable to register the SKSE message listener.");

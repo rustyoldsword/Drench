@@ -1,4 +1,7 @@
-# Drench - Wet Skin Framework 1.0.1
+# Drench - Wet Skin Framework 1.2.0 - Running Drops
+
+This is the **Running Drops** edition: Drench with the embedded DripSim, so water and sweat drops run down the
+player's skin. It needs RaceMenu. If you do not want the drops, take the main file of the mod page instead.
 
 Characters get wet from rain, snow, water, sweat, arousal and sex, and dry off gradually. Drench writes the wet look
 straight into the skin shader of body, hands, feet, head, ears and genitals. It needs no RaceMenu, no MCM and no
@@ -15,9 +18,11 @@ Drench is the successor of WetFunction NG. It is a new mod with its own plugin, 
 - Optional: Mu Dynamic NormalMap, for drops in relief on 3BA bodies.
 - Optional: ConsoleUtil Extended, only for the `drench` console commands.
 - Optional integrations, each found automatically: SexLab P+ / SexLab, OStim Standalone, SexLab Aroused NG /
-  OSL Aroused, Devious Devices NG, Bathing in Skyrim, SunHelm or CC Survival Mode.
-- RaceMenu is **not** required. If it is installed, Drench uses it only to remove wet overrides that WetFunction
-  left in old saves.
+  OSL Aroused, Devious Devices NG, Bathing in Skyrim, SunHelm or CC Survival Mode, Survival Mode Improved, Towels.
+- **RaceMenu is required in this edition**: the running drops are drawn into one free RaceMenu body overlay slot
+  (and the hand, feet and face ones). The wet skin itself does not use RaceMenu.
+- Do not install the separate DripSim mod as well: Drench carries it now. With `DripSim.dll` loaded, Drench's
+  drops stay off and the menu says so.
 
 ## Installation
 
@@ -53,6 +58,14 @@ Wet overrides that WetFunction left in the save are removed from each character 
 - **Wetness** rises from rain and snow, wading and swimming (by how deep the character stands), running,
   fighting, spellcasting, arousal and sex. It falls when the character dries off, faster near campfires,
   fireplaces, braziers and forges. The state goes from dry to sweaty to soaked, and the look changes smoothly.
+- **Rain and snow are water, not sweat:** while the sky wets a character faster than her body sweats, the skin
+  gets drops, never sweat or running sweat drops. A night in the snow leaves her wet with melted snow.
+- **Cold holds sweat back:** in cold air exertion and arousal make less sweat (half in the coldest air by default).
+  With Survival Mode Improved and Survival Mode on, its ambient temperature (region, weather, night) says how cold
+  it is; without it, falling snow counts as cold. Menu: Drench > Sources > Cold.
+- **Towels:** with the Towels mod (Nexus 145113) installed, any of its towels worn (body, waist, shoulder or head)
+  dries the character in about 10 seconds; the running drops go at once. No dependency: without that mod nothing
+  changes. Menu: Drench > Wetness > Towels.
 - **Wet maps on every skin part:** body, hands, feet, head, genitals. Each state has its own map: drops,
   sweat, or both. Head and hand maps are matched to the body map at the neck and the wrists, so no seam shows
   there.
@@ -71,6 +84,15 @@ Wet overrides that WetFunction left in the save are removed from each character 
   kept in `Data/SKSE/Plugins/Drench_Actors.ini` and applies to every save. Set it on the Characters page, from the
   console or from Papyrus. A global texture mode does the same for everyone: all maps, shine only on UBE, or shine
   only.
+- **Running drops on the player** (the embedded DripSim): water and sweat drops on body, hands, feet and face that
+  merge, run down along the live pose and dry. Sweat drops follow Drench's sweat, from its start until soaked with
+  sweat. Water drops come from rain under open sky, leaving deep water, washing, and scripts that soak the player.
+  Three switches in the menu; fine tuning in `SKSE/Plugins/Drench/Drips.ini`, `DripsWater.ini` and
+  `DripsSweat.ini` (F10 re-reads them in game).
+- **Wet maps for a specific skin:** a skin texture can carry wet maps made for it (for example a cellulite skin), in
+  `textures/actors/character/Drench/skins/<path of the skin's normal map>/`. Drench uses them for characters who
+  wear that skin and the shared maps for everyone else. The Characters page has a "Skin wet maps" choice per
+  character (Auto, shared maps only, or a set picked by hand).
 - **Glossiness** goes up to 1000.
 - **Who gets wet:** the player, followers and SexLab/OStim scene partners by default. All nearby NPCs can be
   switched on, filtered by sex, beasts and vampires, with a radius and interval.
@@ -115,3 +137,10 @@ conflicts, the wet maps found, and every wet character.
 
 Built on the ideas of Wet Function Redux, OSweat and Dewpoint. The wet textures are the author's own.
 Skyrim SE 1.5.97 support in WetFunction NG was contributed by GSVJinx.
+The running drops are DripSim by AntiArc (https://github.com/antiarc9/DripSim), embedded with permission,
+GPL-3.0-or-later: see `Drench__DripSim-LICENSE.txt`.
+
+## License
+
+Because it contains DripSim, this edition is released under GPL-3.0-or-later (`Drench__DripSim-LICENSE.txt`).
+Its full source code is linked on the mod page (dwemermods.com/mods/6193).

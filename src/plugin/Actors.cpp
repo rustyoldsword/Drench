@@ -9,6 +9,8 @@ namespace Drench::Actors
 		std::mutex                                 g_lock;
 		std::vector<Entry>                         g_entries;  // file order, for the menu
 		std::unordered_map<RE::FormID, ActorMode>  g_byForm;   // resolved in this load order
+		std::vector<SkinEntry>                     g_skins;    // [Skins], file order
+		std::unordered_map<RE::FormID, std::string> g_skinByForm;
 
 		RE::FormID Resolve(const ActorKey& a_key)
 		{
@@ -47,6 +49,13 @@ namespace Drench::Actors
 			for (const auto& entry : g_entries) {
 				out << FormatActorKey(entry.key) << " = " << ActorModeName(entry.mode) << '\n';
 			}
+			out << "\n; Skin wet maps per character: <plugin>|<form id> = shared | <skin folder under textures\\actors\\character\\Drench\\skins>\n"
+				   "; shared: only Drench's shared maps; a folder: that skin's maps whatever skin the character wears.\n"
+				   "; Not listed: chosen by the character's own skin. Set them in the Drench menu (Characters).\n\n"
+				   "[Skins]\n";
+			for (const auto& entry : g_skins) {
+				out << FormatActorKey(entry.key) << " = " << entry.choice << '\n';
+			}
 		}
 	}
 
@@ -55,12 +64,21 @@ namespace Drench::Actors
 		std::scoped_lock lock(g_lock);
 		g_entries.clear();
 		g_byForm.clear();
+		g_skins.clear();
+		g_skinByForm.clear();
 		std::ifstream in{ std::filesystem::path(kFile) };
 		std::string   line;
 		std::size_t   unresolved = 0;
+		bool          skins = false;  // inside [Skins]
 		while (in && std::getline(in, line)) {
 			if (const auto comment = line.find_first_of(";#"); comment != std::string::npos) {
 				line.erase(comment);
+			}
+			if (const auto open = line.find('['); open != std::string::npos && line.find('=') == std::string::npos) {
+				std::string section(line.substr(open));
+				std::ranges::transform(section, section.begin(), [](char a_char) { return static_cast<char>(std::tolower(static_cast<unsigned char>(a_char))); });
+				skins = section.starts_with("[skins]");
+				continue;
 			}
 			const auto eq = line.find('=');
 			if (eq == std::string::npos) {
@@ -73,6 +91,17 @@ namespace Drench::Actors
 			}
 			while (!value.empty() && std::isspace(static_cast<unsigned char>(value.back()))) {
 				value.remove_suffix(1);
+			}
+			if (skins) {
+				if (!key || value.empty()) {
+					logger::warn("{}: cannot read '{}'", kFile, line);
+					continue;
+				}
+				g_skins.push_back({ *key, std::string(value) });
+				if (const auto id = Resolve(*key)) {
+					g_skinByForm[id] = std::string(value);
+				}
+				continue;
 			}
 			const auto mode = ParseActorMode(value);
 			if (!key || !mode) {
@@ -90,6 +119,9 @@ namespace Drench::Actors
 			}
 		}
 		logger::info("Actor modes: {} from {}{}", g_entries.size(), kFile, unresolved ? std::format(" ({} for plugins not loaded)", unresolved) : ""s);
+		if (!g_skins.empty()) {
+			logger::info("Skin wet map choices: {}", g_skins.size());
+		}
 	}
 
 	std::optional<ActorKey> KeyOf(RE::Actor* a_actor)
@@ -167,5 +199,55 @@ namespace Drench::Actors
 	{
 		std::scoped_lock lock(g_lock);
 		return g_entries;
+	}
+
+	std::string SkinChoice(RE::Actor* a_actor)
+	{
+		if (!a_actor) {
+			return {};
+		}
+		std::scoped_lock lock(g_lock);
+		if (g_skinByForm.empty()) {
+			return {};
+		}
+		const RE::FormID id = a_actor->IsPlayerRef() ? 0x14 : [&] {
+			auto* base = StableBase(a_actor);
+			return base ? base->GetFormID() : 0u;
+		}();
+		const auto it = g_skinByForm.find(id);
+		return it != g_skinByForm.end() ? it->second : std::string();
+	}
+
+	bool SetSkinChoice(const ActorKey& a_key, std::string a_choice)
+	{
+		std::scoped_lock lock(g_lock);
+		std::erase_if(g_skins, [&](const SkinEntry& a_entry) { return a_entry.key == a_key; });
+		const auto id = Resolve(a_key);
+		g_skinByForm.erase(id);
+		if (!a_choice.empty()) {
+			g_skins.push_back({ a_key, a_choice });
+			if (id) {
+				g_skinByForm[id] = a_choice;
+			}
+		}
+		Save();
+		logger::info("Skin wet maps: {} -> {}", FormatActorKey(a_key), a_choice.empty() ? "auto"s : a_choice);
+		return true;
+	}
+
+	bool SetSkinChoice(RE::Actor* a_actor, std::string a_choice)
+	{
+		const auto key = KeyOf(a_actor);
+		if (!key) {
+			logger::warn("{}: no stable base record, the skin choice cannot be remembered", a_actor ? a_actor->GetName() : "none");
+			return false;
+		}
+		return SetSkinChoice(*key, std::move(a_choice));
+	}
+
+	std::vector<SkinEntry> AllSkins()
+	{
+		std::scoped_lock lock(g_lock);
+		return g_skins;
 	}
 }
